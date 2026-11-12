@@ -576,6 +576,13 @@ export const showDiffCheckMarksKey = 'diff-check-marks-visible'
 
 const classicRepositoryLayoutKey = 'classic-repository-layout'
 const showTerminalPanelKey = 'show-terminal-panel'
+const showCopilotPanelKey = 'show-copilot-panel'
+const copilotPanelWidthKey = 'copilot-panel-width'
+
+export const DefaultCopilotPanelWidth = 380
+export const MinCopilotPanelWidth = 280
+export const MaxCopilotPanelWidth = 640
+const CopilotActivityBarWidth = 40
 
 const alwaysShowWorktreeListKey = 'always-show-worktree-list'
 
@@ -756,6 +763,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
   private showDiffCheckMarks: boolean = showDiffCheckMarksDefault
   private classicRepositoryLayout: boolean = false
   private showTerminalPanel: boolean = false
+  private showCopilotPanel: boolean = true
+  private copilotPanelWidth: number = DefaultCopilotPanelWidth
   private alwaysShowWorktreeList: boolean = false
 
   private preferAbsoluteDates: boolean = false
@@ -1364,6 +1373,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
       showDiffCheckMarks: this.showDiffCheckMarks,
       classicRepositoryLayout: this.classicRepositoryLayout,
       showTerminalPanel: this.showTerminalPanel,
+      showCopilotPanel: this.showCopilotPanel,
+      copilotPanelWidth: this.copilotPanelWidth,
       alwaysShowWorktreeList: this.alwaysShowWorktreeList,
       preferAbsoluteDates: this.preferAbsoluteDates,
       updateState: updateStore.state,
@@ -2676,6 +2687,12 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
     this.classicRepositoryLayout = getBoolean(classicRepositoryLayoutKey, false)
     this.showTerminalPanel = getBoolean(showTerminalPanelKey, false)
+    this.showCopilotPanel = getBoolean(showCopilotPanelKey, true)
+    this.copilotPanelWidth = clamp(
+      getNumber(copilotPanelWidthKey, DefaultCopilotPanelWidth),
+      MinCopilotPanelWidth,
+      MaxCopilotPanelWidth
+    )
 
     this.preferAbsoluteDates = getPreferAbsoluteDates()
 
@@ -2765,6 +2782,24 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
     // Start with all the available width
     let available = window.innerWidth
+
+    // The Copilot chat sits on the right of an open repository, beside a
+    // fixed activity bar. Reserve that space before sizing the left panes.
+    const selected = this.selectedRepository
+    const copilotChromeVisible =
+      selected instanceof Repository &&
+      !selected.missing &&
+      this.currentOnboardingTutorialStep === TutorialStep.NotApplicable
+    if (copilotChromeVisible) {
+      available -= CopilotActivityBarWidth
+      if (this.showCopilotPanel) {
+        available -= clamp(
+          this.copilotPanelWidth,
+          MinCopilotPanelWidth,
+          MaxCopilotPanelWidth
+        )
+      }
+    }
 
     // // The tutorial currently has a fixed-width sidebar which we have to account
     // // for so it makes sense to limit the width of the file list in order to
@@ -6518,6 +6553,47 @@ export class AppStore extends TypedBaseStore<IAppState> {
     session: CopilotAgentSession
   ) {
     return this.copilotStore.deleteAgentSession(repository.path, session)
+  }
+
+  /**
+   * Applies the account's agent-chat model to the repository's active
+   * session. A change disconnects the live SDK session; the next message
+   * opens a new one and carries the local transcript.
+   */
+  public async _prepareCopilotAgentModel(
+    repository: Repository
+  ): Promise<void> {
+    const account = getAccountForCopilotAgent(this.accounts, repository)
+    if (account === undefined) {
+      return
+    }
+    const session = this.copilotStore.getAgentSession(repository.path)
+    if (session === null) {
+      return
+    }
+    const selection =
+      this.selectedCopilotModelsByAccount.get(
+        getCopilotAccountCacheKey(account)
+      )?.['agent-chat'] ?? null
+    try {
+      const request = await this.resolveCopilotModelRequest(selection)
+      const resolved = this.copilotStore.resolveSessionModelConfig(
+        account,
+        request
+      )
+      await session.setModel({
+        modelId: resolved.modelId,
+        ...(resolved.reasoningEffort !== undefined
+          ? { reasoningEffort: resolved.reasoningEffort }
+          : {}),
+        ...(resolved.provider !== undefined
+          ? { provider: resolved.provider }
+          : {}),
+      })
+    } catch (error) {
+      session.notifyError(error instanceof Error ? error.message : `${error}`)
+      throw error
+    }
   }
 
   public async _generateCommitMessage(
@@ -10518,6 +10594,39 @@ export class AppStore extends TypedBaseStore<IAppState> {
       setBoolean(showTerminalPanelKey, show)
       this.emitUpdate()
     }
+  }
+
+  /** This shouldn't be called directly. See 'Dispatcher'. */
+  public _setShowCopilotPanel(show: boolean) {
+    if (show !== this.showCopilotPanel) {
+      this.showCopilotPanel = show
+      setBoolean(showCopilotPanelKey, show)
+      this.updateResizableConstraints()
+      this.emitUpdate()
+    }
+  }
+
+  /** This shouldn't be called directly. See 'Dispatcher'. */
+  public _setCopilotPanelWidth(width: number): Promise<void> {
+    const next = clamp(width, MinCopilotPanelWidth, MaxCopilotPanelWidth)
+    if (next !== this.copilotPanelWidth) {
+      this.copilotPanelWidth = next
+      setNumber(copilotPanelWidthKey, next)
+      this.updateResizableConstraints()
+      this.emitUpdate()
+    }
+    return Promise.resolve()
+  }
+
+  /** This shouldn't be called directly. See 'Dispatcher'. */
+  public _resetCopilotPanelWidth(): Promise<void> {
+    if (this.copilotPanelWidth !== DefaultCopilotPanelWidth) {
+      this.copilotPanelWidth = DefaultCopilotPanelWidth
+      localStorage.removeItem(copilotPanelWidthKey)
+      this.updateResizableConstraints()
+      this.emitUpdate()
+    }
+    return Promise.resolve()
   }
 
   /** This shouldn't be called directly. See 'Dispatcher'. */

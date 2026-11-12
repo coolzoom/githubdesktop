@@ -20,4 +20,9 @@
     background: none;
     border: none;
   }
+
+  &.resize-edge-start .resize-handle {
+    right: auto;
+    left: -3px;
+  }
 }

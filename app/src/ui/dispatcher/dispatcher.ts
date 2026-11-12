@@ -1236,6 +1236,11 @@ export class Dispatcher {
     return this.appStore.deleteCopilotAgentSession(repository, session)
   }
 
+  /** Apply the saved agent-chat model before the next message is sent. */
+  public prepareCopilotAgentModel(repository: Repository): Promise<void> {
+    return this.appStore._prepareCopilotAgentModel(repository)
+  }
+
   public generateCommitMessage(
     repository: Repository,
     filesSelected: ReadonlyArray<WorkingDirectoryFileChange>
@@ -4294,6 +4299,18 @@ export class Dispatcher {
 
   public setShowTerminalPanel(show: boolean) {
     return this.appStore._setShowTerminalPanel(show)
+  }
+
+  public setShowCopilotPanel(show: boolean) {
+    return this.appStore._setShowCopilotPanel(show)
+  }
+
+  public setCopilotPanelWidth(width: number): Promise<void> {
+    return this.appStore._setCopilotPanelWidth(width)
+  }
+
+  public resetCopilotPanelWidth(): Promise<void> {
+    return this.appStore._resetCopilotPanelWidth()
   }
 
   /** Set whether the worktree list is shown even without linked worktrees. */

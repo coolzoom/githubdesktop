@@ -13,6 +13,13 @@
     display: flex;
   }
 
+  > .repository-content {
+    display: flex;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+  }
+
   #no-changes {
     gap: var(--spacing);
   }

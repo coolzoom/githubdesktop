@@ -219,6 +219,12 @@ export function buildDefaultMenuTemplate({
         accelerator: 'Ctrl+`',
         click: emit('toggle-terminal'),
       },
+      {
+        label: __DARWIN__ ? 'Toggle Copilot' : 'Toggle &Copilot',
+        id: 'toggle-copilot',
+        accelerator: 'CmdOrCtrl+Alt+I',
+        click: emit('toggle-copilot'),
+      },
       separator,
       {
         label: __DARWIN__ ? 'Go to Summary' : 'Go to &Summary',

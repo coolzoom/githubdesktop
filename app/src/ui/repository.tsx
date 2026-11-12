@@ -55,6 +55,12 @@ import { PullRequestSuggestedNextAction } from '../models/pull-request'
 import { clamp } from '../lib/clamp'
 import { Emoji } from '../lib/emoji'
 import { PopupType } from '../models/popup'
+import { IBYOKProvider } from '../lib/copilot/byok'
+import { Model } from '../lib/copilot/types'
+import {
+  MaxCopilotPanelWidth,
+  MinCopilotPanelWidth,
+} from '../lib/stores/app-store'
 
 interface IRepositoryViewProps {
   readonly repository: Repository
@@ -74,6 +80,12 @@ interface IRepositoryViewProps {
   /** Use the separate Changes and History tabs instead of the single graph */
   readonly classicRepositoryLayout: boolean
   readonly showTerminalPanel: boolean
+  readonly showCopilotPanel: boolean
+  readonly copilotPanelWidth: number
+  readonly copilotModels: ReadonlyArray<Model> | null
+  readonly byokProviders: ReadonlyArray<IBYOKProvider>
+  readonly selectedCopilotModel: string | null
+  readonly onConfigureCopilotProviders?: () => void
   readonly showDiffCheckMarks: boolean
   readonly askForConfirmationOnDiscardChanges: boolean
   readonly askForConfirmationOnCommitFilteredChanges: boolean
@@ -170,14 +182,14 @@ interface IRepositoryViewState {
   readonly openWipFileRequest: IOpenWipFileRequest | null
 }
 
-type SidebarView = 'explorer' | 'branches' | 'copilot'
+type SidebarView = 'explorer' | 'branches'
 
 const sidebarViewKey = 'repository-sidebar-view'
 
 function parseSidebarView(value: string | null): SidebarView {
-  return value === 'explorer' || value === 'copilot' || value === 'branches'
-    ? value
-    : 'branches'
+  // Copilot used to live in this bar. A stored value from then falls back
+  // to the branches list so the explorer stays available.
+  return value === 'explorer' ? 'explorer' : 'branches'
 }
 
 /** Single quote a path for a POSIX shell or wrap it in double quotes. */
@@ -456,7 +468,17 @@ export class RepositoryView extends React.Component<
 
   private onShowBranches = () => this.setSidebarView('branches')
 
-  private onShowCopilot = () => this.setSidebarView('copilot')
+  private onToggleCopilot = () => {
+    this.props.dispatcher.setShowCopilotPanel(!this.props.showCopilotPanel)
+  }
+
+  private onCopilotPanelResize = (width: number) => {
+    this.props.dispatcher.setCopilotPanelWidth(width)
+  }
+
+  private onCopilotPanelReset = () => {
+    this.props.dispatcher.resetCopilotPanelWidth()
+  }
 
   private onOpenChangedFile = (path: string) =>
     this.setState(state => ({
@@ -533,12 +555,6 @@ export class RepositoryView extends React.Component<
             octicons.gitBranch,
             this.onShowBranches
           )}
-          {this.renderActivityButton(
-            'copilot',
-            'Copilot Agent',
-            octicons.copilot,
-            this.onShowCopilot
-          )}
         </div>
         <div className="unified-sidebar-view">
           {this.state.sidebarView === 'explorer' ? (
@@ -552,12 +568,6 @@ export class RepositoryView extends React.Component<
               onOpenFile={this.onOpenFile}
               onPathRenamed={this.onPathRenamed}
               onOpenInTerminal={this.onOpenInTerminal}
-            />
-          ) : this.state.sidebarView === 'copilot' ? (
-            <CopilotAgentPanel
-              repository={repository}
-              dispatcher={this.props.dispatcher}
-              accounts={this.props.accounts}
             />
           ) : (
             this.renderRefPanel()
@@ -826,11 +836,69 @@ export class RepositoryView extends React.Component<
     }
   }
 
+  private renderCopilotSidebar() {
+    if (isValidTutorialStep(this.props.currentTutorialStep)) {
+      return null
+    }
+
+    const open = this.props.showCopilotPanel
+    return (
+      <div className="copilot-sidebar">
+        {open && (
+          <Resizable
+            id="copilot-panel"
+            width={this.props.copilotPanelWidth}
+            minimumWidth={MinCopilotPanelWidth}
+            maximumWidth={MaxCopilotPanelWidth}
+            resizeEdge="start"
+            onResize={this.onCopilotPanelResize}
+            onReset={this.onCopilotPanelReset}
+            description="Copilot panel"
+          >
+            <CopilotAgentPanel
+              repository={this.props.repository}
+              dispatcher={this.props.dispatcher}
+              accounts={this.props.accounts}
+              copilotModels={this.props.copilotModels}
+              byokProviders={this.props.byokProviders}
+              selectedCopilotModel={this.props.selectedCopilotModel}
+              onConfigureCustomProviders={
+                this.props.onConfigureCopilotProviders
+              }
+            />
+          </Resizable>
+        )}
+        <div
+          className="copilot-activity-bar"
+          role="toolbar"
+          aria-label="Copilot"
+        >
+          <TooltippedContent
+            tagName="span"
+            tooltip={open ? 'Hide Copilot' : 'Show Copilot'}
+            direction={TooltipDirection.WEST}
+          >
+            <button
+              type="button"
+              className={classNames('activity-button', { active: open })}
+              aria-label="Copilot"
+              aria-pressed={open}
+              onClick={this.onToggleCopilot}
+            >
+              <Octicon symbol={octicons.copilot} />
+            </button>
+          </TooltippedContent>
+        </div>
+      </div>
+    )
+  }
+
   public render() {
     return (
       <UiView id="repository">
         {this.renderSidebar()}
-        {this.renderContent()}
+        <div className="repository-content">{this.renderContent()}</div>
+        {this.renderCopilotSidebar()}
         {this.maybeRenderTutorialPanel()}
       </UiView>
     )

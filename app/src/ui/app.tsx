@@ -138,6 +138,7 @@ import { LocalChangesOverwrittenDialog } from './local-changes-overwritten/local
 import memoizeOne from 'memoize-one'
 import {
   getAccountForCommitMessageGeneration,
+  getAccountForCopilotAgent,
   getAccountForCopilotConflictResolution,
   getAccountForRepository,
 } from '../lib/get-account-for-repository'
@@ -467,6 +468,10 @@ export class App extends React.Component<IAppProps, IAppState> {
       case 'toggle-terminal':
         return this.props.dispatcher.setShowTerminalPanel(
           !this.state.showTerminalPanel
+        )
+      case 'toggle-copilot':
+        return this.props.dispatcher.setShowCopilotPanel(
+          !this.state.showCopilotPanel
         )
       case 'choose-repository':
         return this.chooseRepository()
@@ -3997,6 +4002,10 @@ export class App extends React.Component<IAppProps, IAppState> {
     }
 
     if (selectedState.type === SelectionType.Repository) {
+      const agentAccount = getAccountForCopilotAgent(
+        state.accounts,
+        selectedState.repository
+      )
       return (
         <RepositoryView
           ref={this.repositoryViewRef}
@@ -4020,6 +4029,27 @@ export class App extends React.Component<IAppProps, IAppState> {
           graphCommitOrder={state.graphCommitOrder}
           classicRepositoryLayout={state.classicRepositoryLayout}
           showTerminalPanel={state.showTerminalPanel}
+          showCopilotPanel={state.showCopilotPanel}
+          copilotPanelWidth={state.copilotPanelWidth}
+          copilotModels={
+            agentAccount === undefined
+              ? null
+              : this.getCopilotModelsForAccount(agentAccount)
+          }
+          byokProviders={state.byokProviders}
+          selectedCopilotModel={
+            agentAccount === undefined
+              ? null
+              : this.getSelectedCopilotModelsForAccount(agentAccount)[
+                  'agent-chat'
+                ] ?? null
+          }
+          onConfigureCopilotProviders={
+            agentAccount !== undefined &&
+            enableCopilotSdkCommitMessageGeneration(agentAccount)
+              ? this.onConfigureCopilotCustomProviders
+              : undefined
+          }
           focusCommitMessage={state.focusCommitMessage}
           askForConfirmationOnDiscardChanges={
             state.askForConfirmationOnDiscardChanges

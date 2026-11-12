@@ -48,6 +48,13 @@ export interface ICopilotAgentState {
   readonly error: string | null
 }
 
+/** Model fields captured when the SDK session is created. */
+export interface IAgentModelConfig {
+  readonly modelId: string
+  readonly reasoningEffort?: SessionConfig['reasoningEffort']
+  readonly provider?: SessionConfig['provider']
+}
+
 interface IAgentSessionFactories {
   readonly createClient: () => Promise<CopilotClient>
   readonly createSession: (
@@ -82,6 +89,10 @@ export class CopilotAgentSession {
   private busy = false
   private error: string | null = null
   private changedPaths = new Set<string>()
+  private modelConfig: IAgentModelConfig = { modelId: 'auto' }
+  /** Model key of the SDK session that is connected or being connected. */
+  private appliedModelKey: string | null = null
+  private runtimeGeneration = 0
   public readonly createdAt = new Date()
 
   public constructor(
@@ -132,11 +143,31 @@ export class CopilotAgentSession {
     this.emitter.emit('change')
   }
 
+  /**
+   * Remembers the model for the next SDK session. A live session is
+   * disconnected so the following message is created with the new model.
+   * The local transcript is kept.
+   */
+  public async setModel(config: IAgentModelConfig) {
+    const nextKey = agentModelKey(config)
+    this.modelConfig = config
+    if (this.appliedModelKey !== null && this.appliedModelKey !== nextKey) {
+      await this.dropRuntime()
+    }
+  }
+
+  public notifyError(message: string) {
+    this.pushError(message)
+  }
+
   public async send(prompt: string) {
     const text = prompt.trim()
     if (text.length === 0 || this.busy) {
       return
     }
+    // Captured before connect. A model change leaves the SDK session null
+    // while the local messages are still here.
+    const earlier = this.session === null ? this.earlierConversation() : ''
     try {
       await this.ensureSession()
     } catch (e) {
@@ -158,8 +189,9 @@ export class CopilotAgentSession {
     this.error = null
     this.changedPaths = new Set()
     this.changed()
+    const promptForModel = earlier.length > 0 ? `${earlier}\n\n${text}` : text
     try {
-      await session.send({ prompt: text })
+      await session.send({ prompt: promptForModel })
     } catch (e) {
       this.busy = false
       this.pushError(e instanceof Error ? e.message : `${e}`)
@@ -207,6 +239,8 @@ export class CopilotAgentSession {
   }
 
   public async dispose() {
+    this.runtimeGeneration++
+    this.appliedModelKey = null
     if (this.pendingPermission !== null) {
       this.pendingPermission.resolve({ kind: 'user-not-available' })
       this.pendingPermission = null
@@ -239,24 +273,100 @@ export class CopilotAgentSession {
   }
 
   private async connect() {
+    const generation = this.runtimeGeneration
+    const model = this.modelConfig
+    this.appliedModelKey = agentModelKey(model)
     const client = await this.factories.createClient()
+    if (generation !== this.runtimeGeneration) {
+      this.factories.stopClient(client)
+      return
+    }
     this.client = client
     let session: CopilotSession
     try {
-      session = await this.createAgentSession(client)
+      session = await this.createAgentSession(client, model)
     } catch (e) {
-      this.client = null
+      if (this.client === client) {
+        this.client = null
+      }
+      if (generation === this.runtimeGeneration) {
+        this.appliedModelKey = null
+      }
       this.factories.stopClient(client)
       throw e
+    }
+    if (generation !== this.runtimeGeneration) {
+      await session.disconnect().catch(() => {})
+      if (this.client === client) {
+        this.client = null
+        this.factories.stopClient(client)
+      }
+      return
     }
     this.session = session
     this.unsubscribe = session.on(event => this.onEvent(event))
   }
 
-  private createAgentSession(client: CopilotClient) {
+  private async dropRuntime() {
+    this.runtimeGeneration++
+    this.appliedModelKey = null
+    if (this.pendingPermission !== null) {
+      this.pendingPermission.resolve({
+        kind: 'reject',
+        feedback: 'Model changed.',
+      })
+      this.pendingPermission = null
+    }
+    const session = this.session
+    const client = this.client
+    this.unsubscribe?.()
+    this.unsubscribe = null
+    this.session = null
+    this.client = null
+    this.connecting = null
+    this.busy = false
+    this.flushStreaming()
+    try {
+      await session?.abort()
+    } catch (e) {
+      log.warn('Copilot agent: failed to abort the turn', e)
+    }
+    await session?.disconnect().catch(() => {})
+    if (client !== null) {
+      this.factories.stopClient(client)
+    }
+    this.changed()
+  }
+
+  /** User and assistant text from this chat, for a session on a new model. */
+  private earlierConversation(): string {
+    const lines = new Array<string>()
+    for (const message of this.messages) {
+      if (message.kind === 'user') {
+        lines.push(`User: ${message.text}`)
+      } else if (message.kind === 'assistant') {
+        lines.push(`Assistant: ${message.text}`)
+      }
+    }
+    if (lines.length === 0) {
+      return ''
+    }
+    let body = lines.join('\n\n')
+    const max = 24000
+    if (body.length > max) {
+      body = body.slice(body.length - max)
+    }
+    return `Earlier conversation in this chat:\n\n${body}\n\nThe user's next message is:`
+  }
+
+  private createAgentSession(client: CopilotClient, model: IAgentModelConfig) {
     return this.factories.createSession(client, {
       clientName: AgentClientName,
-      model: 'auto',
+      model: model.modelId,
+      ...(model.reasoningEffort !== undefined
+        ? { reasoningEffort: model.reasoningEffort }
+        : {}),
+      ...(model.provider !== undefined ? { provider: model.provider } : {}),
       workingDirectory: this.repositoryPath,
       streaming: true,
       enableHostGitOperations: true,
@@ -420,6 +530,15 @@ export class CopilotAgentSession {
     this.changedPaths = new Set()
     this.onWorkspaceChanged(paths)
   }
+}
+
+function agentModelKey(config: IAgentModelConfig): string {
+  const provider = config.provider
+  return [
+    config.modelId,
+    config.reasoningEffort ?? '',
+    provider === undefined ? '' : JSON.stringify(provider),
+  ].join('\u0000')
 }
 
 function toolTitle(toolName: string, data: any): string {

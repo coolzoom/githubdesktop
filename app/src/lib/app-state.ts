@@ -411,6 +411,12 @@ export interface IAppState {
   /** Whether the integrated terminal is shown below the graph */
   readonly showTerminalPanel: boolean
 
+  /** Whether the Copilot chat is open on the right */
+  readonly showCopilotPanel: boolean
+
+  /** Width of the Copilot chat, in pixels */
+  readonly copilotPanelWidth: number
+
   /** Whether the user prefers absolute dates over relative time in lists */
   readonly preferAbsoluteDates: boolean
 

@@ -1,12 +1,16 @@
 import * as React from 'react'
 import * as Path from 'path'
 import classNames from 'classnames'
+import DOMPurify from 'dompurify'
+import { marked } from 'marked'
 import { Disposable } from 'event-kit'
 import { Repository } from '../../models/repository'
 import { Account } from '../../models/account'
 import { Dispatcher } from '../dispatcher'
 import { Octicon } from '../octicons'
 import * as octicons from '../octicons/octicons.generated'
+import { IBYOKProvider } from '../../lib/copilot/byok'
+import { Model } from '../../lib/copilot/types'
 import { getAccountForCopilotAgent } from '../../lib/get-account-for-repository'
 import {
   CopilotAgentSession,
@@ -14,11 +18,20 @@ import {
   IAgentPermissionPrompt,
 } from '../../lib/stores/copilot-agent-session'
 import { getRepositoryEditors } from '../editor/editor-store'
+import {
+  CopilotModelPicker,
+  hasCopilotModelPickerItems,
+  resolveCopilotModelPickerValue,
+} from '../lib/copilot-model-picker'
 
 interface ICopilotAgentPanelProps {
   readonly repository: Repository
   readonly dispatcher: Dispatcher
   readonly accounts: ReadonlyArray<Account>
+  readonly copilotModels: ReadonlyArray<Model> | null
+  readonly byokProviders: ReadonlyArray<IBYOKProvider>
+  readonly selectedCopilotModel: string | null
+  readonly onConfigureCustomProviders?: () => void
 }
 
 interface ICopilotAgentPanelState {
@@ -34,8 +47,49 @@ const formatChatTime = (date: Date) =>
     minute: '2-digit',
   })
 
+function renderAgentMarkdown(markdown: string): string {
+  return DOMPurify.sanitize(marked(markdown, { gfm: true, breaks: true }))
+}
+
+class ChatMarkdown extends React.Component<{
+  readonly markdown: string
+  readonly onOpenUrl: (url: string) => void
+}> {
+  private onClick = (event: React.MouseEvent<HTMLDivElement>) => {
+    const target = event.target
+    if (!(target instanceof HTMLElement)) {
+      return
+    }
+    const anchor = target.closest('a')
+    if (anchor === null) {
+      return
+    }
+    event.preventDefault()
+    const href = anchor.getAttribute('href')
+    if (href !== null && /^https?:\/\//i.test(href)) {
+      this.props.onOpenUrl(href)
+    }
+  }
+
+  public render() {
+    // The anchors inside the markdown are the controls. This handler only
+    // sends their activation to the system browser.
+    return (
+      // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
+      <div
+        className="copilot-agent-markdown"
+        onClick={this.onClick}
+        dangerouslySetInnerHTML={{
+          __html: renderAgentMarkdown(this.props.markdown),
+        }}
+      />
+    )
+  }
+}
+
 class ChatRow extends React.PureComponent<{
   readonly message: IAgentChatMessage
+  readonly onOpenUrl: (url: string) => void
 }> {
   public render() {
     const { message } = this.props
@@ -57,7 +111,14 @@ class ChatRow extends React.PureComponent<{
     }
     return (
       <div className={classNames('copilot-agent-bubble', message.kind)}>
-        {message.text}
+        {message.kind === 'assistant' ? (
+          <ChatMarkdown
+            markdown={message.text}
+            onOpenUrl={this.props.onOpenUrl}
+          />
+        ) : (
+          message.text
+        )}
       </div>
     )
   }
@@ -114,6 +175,7 @@ export class CopilotAgentPanel extends React.Component<
   private subscription: Disposable | null = null
   private session: CopilotAgentSession | null = null
   private readonly listRef = React.createRef<HTMLDivElement>()
+  private requestedModels = false
 
   public constructor(props: ICopilotAgentPanelProps) {
     super(props)
@@ -124,15 +186,39 @@ export class CopilotAgentPanel extends React.Component<
     this.attachSession(
       this.props.dispatcher.getCopilotAgentSession(this.props.repository)
     )
+    this.loadModels()
   }
 
   public componentDidUpdate(prevProps: ICopilotAgentPanelProps) {
+    if (
+      prevProps.accounts !== this.props.accounts ||
+      prevProps.repository.path !== this.props.repository.path
+    ) {
+      this.requestedModels = false
+    }
     if (prevProps.repository.path !== this.props.repository.path) {
       this.attachSession(
         this.props.dispatcher.getCopilotAgentSession(this.props.repository)
       )
       this.setState({ showHistory: false })
     }
+    this.loadModels()
+  }
+
+  private loadModels() {
+    if (
+      this.requestedModels ||
+      this.account === undefined ||
+      this.props.copilotModels !== null
+    ) {
+      return
+    }
+    this.requestedModels = true
+    void this.props.dispatcher.fetchCopilotModels()
+  }
+
+  private onOpenUrl = (url: string) => {
+    this.props.dispatcher.openInBrowser(url)
   }
 
   public componentWillUnmount() {
@@ -194,16 +280,26 @@ export class CopilotAgentPanel extends React.Component<
     this.setState({ draft: event.currentTarget.value })
   }
 
-  private onDraftKeyDown = (
-    event: React.KeyboardEvent<HTMLTextAreaElement>
-  ) => {
-    if (event.key === 'Enter' && !event.shiftKey) {
-      event.preventDefault()
-      this.send()
+  private onSendClick = () => this.send()
+
+  private onModelChanged = (model: string) => {
+    const account = this.account
+    if (account === undefined) {
+      return
     }
+    this.props.dispatcher.setSelectedCopilotModel(account, 'agent-chat', model)
+    void this.applyModel()
   }
 
-  private onSendClick = () => this.send()
+  private async applyModel() {
+    try {
+      await this.props.dispatcher.prepareCopilotAgentModel(
+        this.props.repository
+      )
+    } catch {
+      // The session records the message.
+    }
+  }
 
   private async send() {
     const session = this.ensureSession()
@@ -216,6 +312,13 @@ export class CopilotAgentPanel extends React.Component<
       editors.activePath !== null
         ? `\n\nThe user is looking at ${editors.activePath}.`
         : ''
+    try {
+      await this.props.dispatcher.prepareCopilotAgentModel(
+        this.props.repository
+      )
+    } catch {
+      return
+    }
     this.setState({ draft: '' })
     await session.send(`${draft}${lookingAt}`)
   }
@@ -331,15 +434,54 @@ export class CopilotAgentPanel extends React.Component<
     return (
       <div className="copilot-agent-messages" ref={this.listRef}>
         {messages.map(message => (
-          <ChatRow key={message.id} message={message} />
+          <ChatRow
+            key={message.id}
+            message={message}
+            onOpenUrl={this.onOpenUrl}
+          />
         ))}
         {reasoning.length > 0 && (
-          <div className="copilot-agent-reasoning">{reasoning}</div>
+          <details className="copilot-agent-reasoning">
+            <summary>Thinking</summary>
+            <div>{reasoning}</div>
+          </details>
         )}
         {streaming.length > 0 && (
-          <div className="copilot-agent-bubble assistant">{streaming}</div>
+          <div className="copilot-agent-bubble assistant">
+            <ChatMarkdown markdown={streaming} onOpenUrl={this.onOpenUrl} />
+          </div>
         )}
       </div>
+    )
+  }
+
+  private renderModelPicker(account: Account | undefined) {
+    const { copilotModels, byokProviders } = this.props
+    if (
+      account === undefined ||
+      copilotModels === null ||
+      !hasCopilotModelPickerItems(copilotModels, byokProviders)
+    ) {
+      return <span className="copilot-agent-model-fallback">Auto</span>
+    }
+    const value = resolveCopilotModelPickerValue(
+      copilotModels,
+      byokProviders,
+      this.props.selectedCopilotModel
+    )
+    if (value === null) {
+      return <span className="copilot-agent-model-fallback">Auto</span>
+    }
+    return (
+      <CopilotModelPicker
+        label="Model"
+        copilotModels={copilotModels}
+        byokProviders={byokProviders}
+        value={value}
+        onChange={this.onModelChanged}
+        onConfigureCustomProviders={this.props.onConfigureCustomProviders}
+        maxHeight={320}
+      />
     )
   }
 
@@ -420,21 +562,30 @@ export class CopilotAgentPanel extends React.Component<
             disabled={account === undefined || permission !== null}
             rows={3}
             onChange={this.onDraftChange}
-            onKeyDown={this.onDraftKeyDown}
           />
-          {busy ? (
-            <button type="button" onClick={this.onStop}>
-              Stop
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={!canSend}
-              onClick={this.onSendClick}
-            >
-              Send
-            </button>
-          )}
+          <div className="copilot-agent-composer-toolbar">
+            {this.renderModelPicker(account)}
+            {busy ? (
+              <button
+                type="button"
+                className="copilot-agent-send"
+                aria-label="Stop"
+                onClick={this.onStop}
+              >
+                <Octicon symbol={octicons.stop} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="copilot-agent-send"
+                aria-label="Send"
+                disabled={!canSend}
+                onClick={this.onSendClick}
+              >
+                <Octicon symbol={octicons.paperAirplane} />
+              </button>
+            )}
+          </div>
         </div>
       </div>
     )

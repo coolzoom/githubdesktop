@@ -1,12 +1,7 @@
 import * as React from 'react'
-import {
-  encodeModelKey,
-  parseModelKey,
-  type IBYOKProvider,
-} from '../../lib/copilot/byok'
+import { type IBYOKProvider } from '../../lib/copilot/byok'
 import { enableCopilotConflictResolution } from '../../lib/feature-flag'
 import {
-  DefaultCopilotModel,
   type CopilotFeature,
   type CopilotModelSelections,
   type CopilotQuotaSnapshots,
@@ -17,6 +12,7 @@ import {
   CopilotModelPicker,
   getCopilotModelPickerSelectionInfo,
   hasCopilotModelPickerItems,
+  resolveCopilotModelPickerValue,
 } from '../lib/copilot-model-picker'
 import { LinkButton } from '../lib/link-button'
 import { Row } from '../lib/row'
@@ -212,62 +208,15 @@ export class CopilotUserSettings extends React.Component<ICopilotUserSettingsPro
     byokProviders: ReadonlyArray<IBYOKProvider>,
     raw: string | null
   ): string {
-    if (raw !== null) {
-      const key = parseModelKey(raw)
-      if (key.kind === 'byok') {
-        const provider = byokProviders.find(p => p.id === key.providerId)
-        if (provider && provider.models.some(m => m.id === key.modelId)) {
-          return encodeModelKey(key)
-        }
-      } else if (
-        key.modelId !== '' &&
-        copilotModels.some(m => m.id === key.modelId)
-      ) {
-        return encodeModelKey({ kind: 'copilot', modelId: key.modelId })
-      }
-    }
-
-    return this.getFirstSelectableModelValue(copilotModels, byokProviders)
-  }
-
-  private getFirstSelectableModelValue(
-    copilotModels: ReadonlyArray<Model>,
-    byokProviders: ReadonlyArray<IBYOKProvider>
-  ): string {
-    if (copilotModels.length === 0 && byokProviders.length === 0) {
-      // This should not happen because we check for this case earlier, but let's
-      // make that assumption explicit and crash if it is violated rather than
-      // returning null.
-      throw new Error('No models available')
-    }
-
-    const preferredCopilotModel = copilotModels.find(
-      m => m.id === DefaultCopilotModel
+    const value = resolveCopilotModelPickerValue(
+      copilotModels,
+      byokProviders,
+      raw
     )
-    if (preferredCopilotModel !== undefined) {
-      return encodeModelKey({
-        kind: 'copilot',
-        modelId: preferredCopilotModel.id,
-      })
-    }
-
-    const firstCopilotModel = copilotModels[0]
-    if (firstCopilotModel !== undefined) {
-      return encodeModelKey({ kind: 'copilot', modelId: firstCopilotModel.id })
-    }
-
-    const firstProvider = byokProviders.find(provider => provider.models[0])
-
-    if (firstProvider === undefined) {
-      // This should not happen because we check for selectable models earlier.
+    if (value === null) {
+      // The caller already checks that a model can be selected.
       throw new Error('No models available')
     }
-
-    const firstByokModel = firstProvider.models[0]
-    return encodeModelKey({
-      kind: 'byok',
-      providerId: firstProvider.id,
-      modelId: firstByokModel.id,
-    })
+    return value
   }
 }

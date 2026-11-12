@@ -50,6 +50,7 @@ export type MenuEvent =
   | 'increase-active-resizable-width'
   | 'toggle-changes-filter'
   | 'toggle-terminal'
+  | 'toggle-copilot'
   | TestMenuEvent
 
 /**

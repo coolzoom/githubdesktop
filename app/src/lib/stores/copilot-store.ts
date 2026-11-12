@@ -116,7 +116,10 @@ export type CopilotModelRequest =
     }
 
 /** Copilot features that support per-model selection. */
-export type CopilotFeature = 'commit-message-generation' | 'conflict-resolution'
+export type CopilotFeature =
+  | 'commit-message-generation'
+  | 'conflict-resolution'
+  | 'agent-chat'
 
 /**
  * Stable identifiers for attributing Copilot CLI telemetry to Desktop features.
@@ -128,6 +131,14 @@ export type CopilotFeature = 'commit-message-generation' | 'conflict-resolution'
 const CopilotClientNames: Readonly<Record<CopilotFeature, string>> = {
   'commit-message-generation': 'github/desktop:commit-message-generation',
   'conflict-resolution': 'github/desktop:conflict-resolution',
+  'agent-chat': 'github/desktop:agent-chat',
+}
+
+/** Model fields applied when an agent chat session is created. */
+export interface ICopilotSessionModelConfig {
+  readonly modelId: string
+  readonly reasoningEffort: ReasoningEffort | undefined
+  readonly provider: CopilotProviderConfig | undefined
 }
 
 /** Concrete session config produced by resolving a {@link CopilotModelRequest}. */
@@ -1302,6 +1313,41 @@ export class CopilotStore extends BaseStore {
       if (client !== null) {
         this.stopClient(client)
       }
+    }
+  }
+
+  /**
+   * Resolves a model request the same way commit-message generation does:
+   * BYOK passes through, and a built-in id falls back to Auto when the
+   * cached list does not contain it.
+   */
+  public resolveSessionModelConfig(
+    account: Account,
+    request: CopilotModelRequest | null | undefined
+  ): ICopilotSessionModelConfig {
+    if (request && request.kind === 'byok') {
+      return {
+        modelId: request.modelId,
+        reasoningEffort: request.reasoningEffort,
+        provider: request.provider,
+      }
+    }
+
+    const requestedModelId =
+      request?.kind === 'copilot' ? request.modelId : null
+    const cachedModels = this.getCachedModelList(account) ?? []
+    const resolvedModel = requestedModelId
+      ? cachedModels.find(m => m.id === requestedModelId) ?? null
+      : getPreferredDefaultModel(cachedModels)
+    const modelId =
+      resolvedModel?.id ?? requestedModelId ?? DefaultCopilotModel
+
+    return {
+      modelId,
+      reasoningEffort: resolvedModel
+        ? getLowestReasoningEffort(resolvedModel)
+        : getDefaultReasoningEffortForModel(modelId),
+      provider: undefined,
     }
   }
 

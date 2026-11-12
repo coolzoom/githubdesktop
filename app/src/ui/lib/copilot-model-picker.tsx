@@ -3,7 +3,11 @@ import memoizeOne from 'memoize-one'
 
 import { formatCompactNumber, formatNumber } from '../../lib/format-number'
 import { DefaultCopilotModel } from '../../lib/stores/copilot-store'
-import { type IBYOKProvider, encodeModelKey } from '../../lib/copilot/byok'
+import {
+  type IBYOKProvider,
+  encodeModelKey,
+  parseModelKey,
+} from '../../lib/copilot/byok'
 import { IFilterListGroup, IFilterListItem } from './filter-list'
 import { PopoverDecoration } from './popover'
 import { PopoverDropdown } from './popover-dropdown'
@@ -318,6 +322,54 @@ export const hasCopilotModelPickerItems = (
 ) =>
   copilotModels.length > 0 ||
   byokProviders.some(provider => provider.models.length > 0)
+
+/**
+ * The picker value for a stored selection. Falls back to Auto, then the
+ * first built-in model, then the first custom model. Null when nothing
+ * can be selected.
+ */
+export function resolveCopilotModelPickerValue(
+  copilotModels: ReadonlyArray<Model>,
+  byokProviders: ReadonlyArray<IBYOKProvider>,
+  raw: string | null
+): string | null {
+  if (raw !== null) {
+    const key = parseModelKey(raw)
+    if (key.kind === 'byok') {
+      const provider = byokProviders.find(p => p.id === key.providerId)
+      if (provider && provider.models.some(m => m.id === key.modelId)) {
+        return encodeModelKey(key)
+      }
+    } else if (
+      key.modelId !== '' &&
+      copilotModels.some(m => m.id === key.modelId)
+    ) {
+      return encodeModelKey({ kind: 'copilot', modelId: key.modelId })
+    }
+  }
+
+  const preferred = copilotModels.find(m => m.id === DefaultCopilotModel)
+  if (preferred !== undefined) {
+    return encodeModelKey({ kind: 'copilot', modelId: preferred.id })
+  }
+
+  const firstCopilotModel = copilotModels[0]
+  if (firstCopilotModel !== undefined) {
+    return encodeModelKey({ kind: 'copilot', modelId: firstCopilotModel.id })
+  }
+
+  const provider = byokProviders.find(item => item.models.length > 0)
+  const model = provider?.models[0]
+  if (provider === undefined || model === undefined) {
+    return null
+  }
+
+  return encodeModelKey({
+    kind: 'byok',
+    providerId: provider.id,
+    modelId: model.id,
+  })
+}
 
 export class CopilotModelPicker extends React.Component<
   ICopilotModelPickerProps,

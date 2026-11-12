@@ -1,4 +1,5 @@
 import * as React from 'react'
+import classNames from 'classnames'
 import { clamp } from '../../lib/clamp'
 import { AriaLiveContainer } from '../accessibility/aria-live-container'
 
@@ -81,10 +82,12 @@ export class Resizable extends React.Component<
     }
 
     const deltaX = e.clientX - this.startX
-    const newWidth = this.startWidth + deltaX
+    // A handle on the leading edge grows the pane when dragged left.
+    const signedDelta = this.props.resizeEdge === 'start' ? -deltaX : deltaX
+    const newWidth = this.startWidth + signedDelta
 
     this.updateResizeMessage(
-      deltaX > 0 ? ResizeDirection.Increase : ResizeDirection.Decrease
+      signedDelta > 0 ? ResizeDirection.Increase : ResizeDirection.Decrease
     )
     this.props.onResize(this.clampWidth(newWidth))
     e.preventDefault()
@@ -196,7 +199,9 @@ export class Resizable extends React.Component<
     return (
       <div
         id={this.props.id}
-        className={resizableComponentClass}
+        className={classNames(resizableComponentClass, {
+          'resize-edge-start': this.props.resizeEdge === 'start',
+        })}
         style={style}
         ref={this.onResizableRef}
       >
@@ -237,6 +242,13 @@ export interface IResizableProps {
 
   /** The optional ID for the root element. */
   readonly id?: string
+
+  /**
+   * Which edge the drag handle sits on. `end` grows the pane when the
+   * pointer moves right. `start` grows it when the pointer moves left,
+   * for a pane anchored to the right side of the window.
+   */
+  readonly resizeEdge?: 'start' | 'end'
 
   /** Used to describe which resizable was updated to screen reader users */
   readonly description: string
