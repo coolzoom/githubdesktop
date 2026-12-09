@@ -288,6 +288,8 @@ export async function git(
                 // have TERM set Git won't consider us as a smart terminal.
                 // See https://github.com/git/git/blob/a7312d1a2/editor.c#L11-L15
                 TERM: 'dumb',
+                // Prevent macOS libcopyfile / AppleDouble sidecars on exFAT/FAT32/SMB.
+                ...(__DARWIN__ ? { COPYFILE_DISABLE: '1' } : {}),
                 ...opts.env,
                 ...hooksEnv,
                 ...env,

@@ -28,6 +28,10 @@ import { getBinaryPaths } from './diff'
 import { getRebaseInternalState } from './rebase'
 import { RebaseInternalState } from '../../models/rebase'
 import { isCherryPickHeadFound } from './cherry-pick'
+import {
+  cleanUntrackedAppleDoubleFiles,
+  isDotUnderscorePath,
+} from './apple-double'
 import { git } from '.'
 
 /** The encapsulation of the result from 'git status' */
@@ -200,6 +204,33 @@ function convertToAppStatus(
 // inside `app/src/lib/status-parser.ts` for convenience
 const conflictStatusCodes = ['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU']
 
+async function cleanUntrackedAppleDoubleEntries(
+  repositoryPath: string,
+  entries: ReadonlyArray<IStatusEntry>
+): Promise<number> {
+  const nonUntrackedPaths = new Set<string>()
+  for (const entry of entries) {
+    if (entry.statusCode !== '??') {
+      nonUntrackedPaths.add(entry.path)
+    }
+  }
+
+  const untrackedDotUnderscore = entries
+    .filter(
+      entry =>
+        entry.statusCode === '??' &&
+        !nonUntrackedPaths.has(entry.path) &&
+        isDotUnderscorePath(entry.path)
+    )
+    .map(entry => entry.path)
+
+  if (untrackedDotUnderscore.length === 0) {
+    return 0
+  }
+
+  return cleanUntrackedAppleDoubleFiles(repositoryPath, untrackedDotUnderscore)
+}
+
 /**
  *  Retrieve the status for a given repository,
  *  and fail gracefully if the location is not a Git repository
@@ -235,21 +266,40 @@ export async function getStatus(
     '-z',
   ]
 
-  const { stdout, exitCode } = await git(args, repository.path, 'getStatus', {
-    successExitCodes: new Set(rejectOnError ? [0] : [0, 128]),
-    encoding: 'buffer',
-  })
+  const runGitStatus = () =>
+    git(args, repository.path, 'getStatus', {
+      successExitCodes: new Set(rejectOnError ? [0] : [0, 128]),
+      encoding: 'buffer',
+    })
 
-  if (exitCode === 128) {
+  const initial = await runGitStatus()
+
+  if (initial.exitCode === 128) {
     log.debug(
       `'git status' returned 128 for '${repository.path}' and is likely missing its .git directory`
     )
     return null
   }
 
-  const parsed = parsePorcelainStatus(stdout)
-  const headers = parsed.filter(isStatusHeader)
-  const entries = parsed.filter(isStatusEntry)
+  let parsed = parsePorcelainStatus(initial.stdout)
+  let headers = parsed.filter(isStatusHeader)
+  let entries = parsed.filter(isStatusEntry)
+
+  if (__DARWIN__ && includeUntracked) {
+    const removed = await cleanUntrackedAppleDoubleEntries(
+      repository.path,
+      entries
+    )
+    if (removed > 0) {
+      const refreshed = await runGitStatus()
+      if (refreshed.exitCode === 128) {
+        return null
+      }
+      parsed = parsePorcelainStatus(refreshed.stdout)
+      headers = parsed.filter(isStatusHeader)
+      entries = parsed.filter(isStatusEntry)
+    }
+  }
 
   const mergeHeadFound = await isMergeHeadSet(repository)
   const conflictedFilesInIndex = entries.filter(e =>

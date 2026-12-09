@@ -29,7 +29,11 @@ export const spawnGit = (
       GitPerf.measure(`${name}: git ${args.join(' ')}`, async () =>
         spawn(args, path, {
           ...options,
-          env: { ...options?.env, ...trampolineEnv },
+          env: {
+            ...(__DARWIN__ ? { COPYFILE_DISABLE: '1' } : {}),
+            ...options?.env,
+            ...trampolineEnv,
+          },
         })
       ),
     path,

@@ -1,4 +1,5 @@
 import { git, IGitStringExecutionOptions } from './core'
+import { cleanAppleDoubleDirectory } from './apple-double'
 import { ICloneProgress } from '../../models/progress'
 import { CloneOptions } from '../../models/clone-options'
 import { CloneProgressParser, executionOptionsWithProgress } from '../progress'
@@ -143,4 +144,8 @@ export async function clone(
   args.push('--', url, path)
 
   await git(args, __dirname, 'clone', opts)
+
+  if (__DARWIN__) {
+    await cleanAppleDoubleDirectory(path)
+  }
 }

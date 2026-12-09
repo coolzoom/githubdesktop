@@ -238,6 +238,7 @@ step_install() {
   fi
 
   ditto "$APP_PATH" "$INSTALL_PATH" 2>/dev/null || sudo ditto "$APP_PATH" "$INSTALL_PATH"
+  xattr -cr "$INSTALL_PATH" 2>/dev/null || sudo xattr -cr "$INSTALL_PATH" 2>/dev/null || true
   ok "已安装: $INSTALL_PATH"
 }
 

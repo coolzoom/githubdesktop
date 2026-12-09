@@ -1,3 +1,4 @@
+export * from './apple-double'
 export * from './apply'
 export * from './branch'
 export * from './checkout'
